@@ -1,0 +1,1 @@
+{"background_color":"#000000","description":"전면 카메라 화면 테두리에 링라이트를 켜주는 셀카 앱","display":"standalone","icons":[{"sizes":"192x192","src":"icon-192.png","type":"image/png"},{"sizes":"512x512","src":"icon-512.png","type":"image/png"}],"name":"링라이트 셀카","orientation":"portrait","scope":".","short_name":"링라이트","start_url":".","theme_color":"#000000"}

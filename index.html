@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>링라이트 셀카</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/png" href="icon-192.png">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: #000; overflow: hidden; }
+  body { font-family: -apple-system, 'Segoe UI', 'Noto Sans KR', sans-serif; color: #fff; }
+  #video { position: fixed; inset: 0; object-fit: cover; transform: scaleX(-1); background: #111; transition: top .25s ease, left .25s ease, right .25s ease, bottom .25s ease; }
+  #ring { position: fixed; inset: 0; pointer-events: none; z-index: 5; display: none; }
+  #ring.on { display: block; }
+  #startScreen { position: fixed; inset: 0; z-index: 20; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 28px; text-align: center; }
+  #startScreen h1 { font-size: 28px; }
+  #startScreen p { color: #aaa; font-size: 15px; line-height: 1.6; }
+  #startBtn { padding: 15px 44px; font-size: 18px; font-weight: 700; color: #000; background: #ffd75e; border: none; border-radius: 999px; }
+  #startErr { color: #ff8080; font-size: 14px; min-height: 20px; }
+  #controls { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; background: rgba(0,0,0,.6); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); padding: 12px 16px calc(16px + env(safe-area-inset-bottom)); display: none; flex-direction: column; gap: 12px; }
+  #controls.show { display: flex; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .toggle { flex: 1; padding: 11px 0; font-size: 15px; font-weight: 700; color: #bbb; background: #222; border: 1px solid #444; border-radius: 10px; }
+  .toggle.on { color: #000; background: #ffd75e; border-color: #ffd75e; }
+  .toggle:disabled { opacity: .45; }
+  #autoState { font-size: 12px; color: #ffd75e; min-width: 92px; text-align: right; }
+  label { display: flex; align-items: center; gap: 10px; font-size: 13px; color: #ccc; }
+  label span { white-space: nowrap; }
+  input[type=range] { flex: 1; accent-color: #ffd75e; }
+  #snapBtn { width: 68px; height: 68px; border-radius: 50%; background: #fff; border: 4px solid rgba(255,255,255,.5); margin: 2px auto 0; }
+  #snapBtn:active { transform: scale(.94); }
+  .shutterRow { display: flex; justify-content: center; align-items: center; gap: 28px; }
+  #recBtn { width: 56px; height: 56px; border-radius: 50%; background: #222; border: 3px solid #f33; position: relative; }
+  #recBtn.rec { background: #f33; border-color: #f33; animation: pulse 1s infinite; }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(255,51,51,.5); } 100% { box-shadow: 0 0 0 14px rgba(255,51,51,0); } }
+  #recTime { font-size: 13px; color: #f66; min-width: 44px; text-align: center; }
+  #snapMsg { text-align: center; font-size: 12px; color: #8f8; min-height: 16px; }
+</style>
+</head>
+<body>
+<video id="video" autoplay playsinline muted></video>
+<div id="ring"></div>
+
+<div id="startScreen">
+  <h1>💡 링라이트 셀카</h1>
+  <p>전면 카메라 화면 테두리에<br>링라이트가 켜져요.<br>어두운 곳에서 셀카를 밝게 찍어보세요.</p>
+  <button id="startBtn">카메라 시작</button>
+  <p id="startErr"></p>
+</div>
+
+<div id="controls">
+  <div class="row">
+    <button id="powerBtn" class="toggle on">링라이트 켜짐</button>
+    <button id="autoBtn" class="toggle">자동</button>
+    <span id="autoState"></span>
+  </div>
+  <label>밝기 <input type="range" id="brightRange" min="10" max="100" value="90"></label>
+  <label><span>따뜻함</span><input type="range" id="tempRange" min="0" max="100" value="35"><span>차가움</span></label>
+  <label>두께 <input type="range" id="thickRange" min="4" max="48" value="18"></label>
+  <div class="shutterRow">
+    <button id="recBtn" aria-label="동영상 촬영"></button>
+    <button id="snapBtn" aria-label="사진 촬영"></button>
+    <span id="recTime"></span>
+  </div>
+  <div id="snapMsg"></div>
+</div>
+
+<canvas id="capCanvas" style="display:none"></canvas>
+<canvas id="probeCanvas" width="32" height="18" style="display:none"></canvas>
+
+<script>
+(function(){
+  'use strict';
+  var video = document.getElementById('video');
+  var ring = document.getElementById('ring');
+  var startScreen = document.getElementById('startScreen');
+  var startBtn = document.getElementById('startBtn');
+  var startErr = document.getElementById('startErr');
+  var controls = document.getElementById('controls');
+  var powerBtn = document.getElementById('powerBtn');
+  var autoBtn = document.getElementById('autoBtn');
+  var autoState = document.getElementById('autoState');
+  var brightRange = document.getElementById('brightRange');
+  var tempRange = document.getElementById('tempRange');
+  var thickRange = document.getElementById('thickRange');
+  var snapBtn = document.getElementById('snapBtn');
+  var recBtn = document.getElementById('recBtn');
+  var recTime = document.getElementById('recTime');
+  var snapMsg = document.getElementById('snapMsg');
+  var mediaRecorder = null;
+  var recChunks = [];
+  var recStart = 0;
+  var recTimer = null;
+
+  // 동영상 촬영: MediaRecorder로 카메라 스트림 녹화 (링라이트는 화면 조명으로 켜진 채 유지)
+  function pickMime(){
+    var cands = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+    for (var i = 0; i < cands.length; i++) {
+      try { if (window.MediaRecorder && MediaRecorder.isTypeSupported(cands[i])) return cands[i]; } catch (e) {}
+    }
+    return '';
+  }
+  function fmtTime(ms){
+    var s = Math.floor(ms / 1000);
+    return Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2);
+  }
+  recBtn.onclick = function(){
+    if (!stream) return;
+    if (mediaRecorder && mediaRecorder.state === 'recording') {
+      mediaRecorder.stop();
+      return;
+    }
+    var mime = pickMime();
+    recChunks = [];
+    try {
+      mediaRecorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+    } catch (e) { snapMsg.textContent = '동영상 녹화를 지원하지 않는 브라우저예요.'; return; }
+    mediaRecorder.ondataavailable = function(e){ if (e.data && e.data.size) recChunks.push(e.data); };
+    mediaRecorder.onstop = function(){
+      clearInterval(recTimer);
+      recBtn.classList.remove('rec');
+      recTime.textContent = '';
+      var type = (mime && mime.indexOf('mp4') >= 0) ? 'video/mp4' : 'video/webm';
+      var ext = (mime && mime.indexOf('mp4') >= 0) ? 'mp4' : 'webm';
+      var blob = new Blob(recChunks, { type: type });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'ringlight-selfie-' + Date.now() + '.' + ext;
+      a.click();
+      setTimeout(function(){ URL.revokeObjectURL(a.href); }, 5000);
+      snapMsg.textContent = '동영상 저장했어요 ✓';
+      setTimeout(function(){ snapMsg.textContent = ''; }, 2500);
+    };
+    mediaRecorder.start(500);
+    recStart = Date.now();
+    recBtn.classList.add('rec');
+    recTime.textContent = '0:00';
+    recTimer = setInterval(function(){ recTime.textContent = fmtTime(Date.now() - recStart); }, 500);
+    snapMsg.textContent = '';
+  };
+  var capCanvas = document.getElementById('capCanvas');
+  var probeCanvas = document.getElementById('probeCanvas');
+  var probeCtx = probeCanvas.getContext('2d');
+
+  var ringOn = true;      // 수동 전원
+  var autoMode = false;   // 자동 모드
+  var autoLit = false;    // 자동 모드가 판단한 현재 상태 (어두움=true)
+  var stream = null;
+
+  // 색온도 0(따뜻함) ~ 100(차가움) -> RGB
+  function tempColor(t){
+    var r, g, b;
+    if (t < 50) {
+      var k = t / 50;
+      r = 255; g = Math.round(180 + (235 - 180) * k); b = Math.round(100 + (215 - 100) * k);
+    } else {
+      var k2 = (t - 50) / 50;
+      r = Math.round(255 - (255 - 205) * k2); g = Math.round(235 - (235 - 225) * k2); b = Math.round(215 + (255 - 215) * k2);
+    }
+    return [r, g, b];
+  }
+  function rgba(c, a){ return 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + a + ')'; }
+
+  function ringVisible(){
+    if (!ringOn) return false;
+    if (autoMode) return autoLit;
+    return true;
+  }
+
+  function applyRing(){
+    var vis = ringVisible();
+    ring.classList.toggle('on', vis);
+    var thick = Number(thickRange.value);
+    // 링 두께만큼 셀카 화면을 안쪽으로 줄여서, 링이 화면을 가리지 않고 테두리가 됨
+    video.style.inset = vis ? thick + 'px' : '0px';
+    if (!vis) { autoState.textContent = autoMode ? '자동: 밝음' : ''; return; }
+    var bright = Number(brightRange.value) / 100;
+    var c = tempColor(Number(tempRange.value));
+    var solid = rgba(c, Math.min(1, bright + 0.1));
+    var soft = rgba(c, bright * 0.35);
+    ring.style.boxShadow =
+      'inset 0 0 0 ' + thick + 'px ' + solid + ',' +
+      'inset 0 0 ' + thick + 'px ' + thick + 'px ' + soft;
+    if (autoMode) autoState.textContent = '자동: 어두움';
+  }
+
+  // 자동 모드: 카메라 화면 밝기를 주기적으로 측정
+  function probeBrightness(){
+    if (!autoMode || !stream || video.readyState < 2) return;
+    try {
+      probeCtx.drawImage(video, 0, 0, 32, 18);
+      var d = probeCtx.getImageData(0, 0, 32, 18).data;
+      var sum = 0, n = 0;
+      for (var i = 0; i < d.length; i += 4) { sum += 0.299 * d[i] + 0.587 * d[i+1] + 0.114 * d[i+2]; n++; }
+      var mean = sum / n;
+      var next = autoLit;
+      if (mean < 55) next = true;       // 어두우면 켜기
+      else if (mean > 95) next = false; // 밝으면 끄기 (히스테리시스)
+      if (next !== autoLit) { autoLit = next; applyRing(); }
+    } catch (e) { /* 무시 */ }
+  }
+  setInterval(probeBrightness, 600);
+
+  powerBtn.onclick = function(){
+    ringOn = !ringOn;
+    powerBtn.textContent = ringOn ? '링라이트 켜짐' : '링라이트 꺼짐';
+    powerBtn.classList.toggle('on', ringOn);
+    applyRing();
+  };
+  autoBtn.onclick = function(){
+    autoMode = !autoMode;
+    autoBtn.classList.toggle('on', autoMode);
+    powerBtn.disabled = autoMode;
+    if (autoMode) { autoLit = false; applyRing(); probeBrightness(); }
+    else { autoState.textContent = ''; applyRing(); }
+  };
+  brightRange.oninput = applyRing;
+  tempRange.oninput = applyRing;
+  thickRange.oninput = applyRing;
+
+  snapBtn.onclick = function(){
+    if (!stream || video.readyState < 2) return;
+    var w = video.videoWidth, h = video.videoHeight;
+    capCanvas.width = w; capCanvas.height = h;
+    var ctx = capCanvas.getContext('2d');
+    ctx.translate(w, 0); ctx.scale(-1, 1); // 저장용 사진은 좌우 반전 해제
+    ctx.drawImage(video, 0, 0, w, h);
+    // 찰칵 효과: 링을 순간 최대 밝기로
+    var prevShadow = ring.style.boxShadow;
+    ring.style.boxShadow = 'inset 0 0 0 60px rgba(255,255,255,1), inset 0 0 120px 60px rgba(255,255,255,.8)';
+    ring.classList.add('on');
+    setTimeout(function(){ ring.style.boxShadow = prevShadow; applyRing(); }, 180);
+    capCanvas.toBlob(function(blob){
+      if (!blob) { snapMsg.textContent = '저장에 실패했어요.'; return; }
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'ringlight-selfie-' + Date.now() + '.jpg';
+      a.click();
+      setTimeout(function(){ URL.revokeObjectURL(a.href); }, 5000);
+      snapMsg.textContent = '저장했어요 ✓';
+      setTimeout(function(){ snapMsg.textContent = ''; }, 2500);
+    }, 'image/jpeg', 0.92);
+  };
+
+  function keepAwake(){
+    if (navigator.wakeLock && navigator.wakeLock.request) {
+      navigator.wakeLock.request('screen').catch(function(){});
+    }
+  }
+  document.addEventListener('visibilitychange', function(){
+    if (!document.hidden) keepAwake();
+  });
+
+  startBtn.onclick = function(){
+    startErr.textContent = '';
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      startErr.textContent = '이 브라우저는 카메라를 지원하지 않아요. 크롬으로 열어주세요.';
+      return;
+    }
+    navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'user', width: { ideal: 1920 }, height: { ideal: 1080 } },
+      audio: false
+    }).then(function(s){
+      stream = s;
+      video.srcObject = s;
+      startScreen.style.display = 'none';
+      controls.classList.add('show');
+      applyRing();
+      keepAwake();
+    }).catch(function(err){
+      startErr.textContent = '카메라를 켤 수 없어요. 카메라 권한을 허용해주세요.';
+    });
+  };
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js').catch(function(){});
+  }
+})();
+</script>
+</body>
+</html>
